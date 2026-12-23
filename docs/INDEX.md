@@ -60,6 +60,7 @@ docs/
 ### Technical Implementation
 | Document | Description | Updated |
 |----------|-------------|---------|
+| [GAMBIT Firmware Review](./technical/gambit-firmware-review-2026-12-23.md) | Full review of v0.4.2, and the untested v0.4.3 fixes | 2026-12-23 |
 | [TypeScript Migration](./technical/typescript-migration.md) | Codebase migration | 2025-12-11 |
 | [Unit Conversion Bug](./technical/critical-unit-conversion-bug.md) | Critical bug analysis | 2025-12-19 |
 | [GAMBIT Wiring](./technical/gambit-capacitive-wiring.md) | Hardware wiring | 2025-12-17 |

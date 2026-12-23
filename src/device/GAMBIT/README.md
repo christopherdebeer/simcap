@@ -49,6 +49,7 @@ graph LR
 | v0.3.x | Basic streaming, logging, framing protocol |
 | v0.4.0 | **Button gestures, sampling modes, context awareness, LED patterns** |
 | v0.4.1 | **Magnetometer degauss (SET/RESET) at boot to clear null field offset** |
+| v0.4.3 | **Magnetometer left on while streaming (no more 80 ms freezes), true mode in packets, no mode change mid-stream. Not yet run on a Puck** |
 
 ## Telemetry Data Structure
 
