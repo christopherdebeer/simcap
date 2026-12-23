@@ -2,8 +2,8 @@
 var FIRMWARE_INFO = {
     id: "GAMBIT",
     name: "GAMBIT IMU Telemetry",
-    version: "0.4.2",
-    features: ["imu", "magnetometer", "environmental", "streaming", "logging", "framing", "gestures", "modes", "context", "mag-degauss"],
+    version: "0.4.3",
+    features: ["imu", "magnetometer", "environmental", "streaming", "logging", "framing", "gestures", "modes", "context", "mag-degauss", "mag-continuous"],
     author: "SIMCAP"
 };
 
@@ -132,6 +132,13 @@ function getFirmware() {
 // Note: Wait at least 1ms between SET/RESET and next operation (tSR from datasheet)
 
 function degaussMag() {
+    // Not while the sensor is measuring continuously: RESET leaves the element magnetised the opposite way to SET,
+    // and writing this register clears Auto_SR_en, so the readings of the running stream could change sign or offset
+    if (magContinuous) {
+        logWarn('Degauss refused: stop streaming first');
+        sendFrame('MAG_DEGAUSS', { success: false, error: 'streaming' });
+        return false;
+    }
     try {
         // Perform SET operation (bit 3 = 0x08)
         Puck.magWr(0x1B, 0x08);
@@ -156,6 +163,25 @@ function degaussMag() {
     }, 2);
 
     return true;
+}
+
+// ===== Continuous magnetometer =====
+// Without Puck.magOn(), every Puck.mag() powers the sensor up, takes one reading and powers it down, and so does
+// every Puck.magTemp(). Up to v0.4.2 streaming did that, and each pair held up the whole device for about 80 ms.
+// With the sensor left on, Puck.mag() returns the last reading at once.
+// See docs/technical/gambit-firmware-review-2026-12-23.md
+var MAG_STREAM_HZ = 40;  // Puck.magOn() takes 80, 40, 20, 10, 5, ...; above the 26 Hz sample rate, so no value repeats
+var magContinuous = false;
+
+function startMag() {
+    Puck.magOn(MAG_STREAM_HZ);
+    magContinuous = true;
+}
+
+function stopMag() {
+    if (!magContinuous) return;
+    Puck.magOff();
+    magContinuous = false;
 }
 
 // ===== Sampling Modes =====
@@ -553,8 +579,9 @@ function detectContext(light, cap, accelMag) {
         logInfo('Context: ' + oldContext + ' -> ' + currentContext);
         sendFrame('CTX', { context: currentContext, from: oldContext });
 
-        // Auto-adjust mode based on context (if auto-mode enabled)
-        if (autoModeEnabled) {
+        // Auto-adjust mode based on context (if auto-mode enabled), but never under a running stream: the
+        // sample timer and accelerometer rate are set when it starts, so only half the mode would change
+        if (autoModeEnabled && !streamingActive) {
             autoAdjustMode(currentContext);
         }
     }
@@ -860,15 +887,19 @@ function emitBinary() {
     var mz = telemetry.mz || 0;
     var temp = telemetry.temp || 0;
 
-    if (sampleCount % modeConfig.magEvery === 0) {
+    // (streaming: the sensor is on, so each sample takes the last reading and none is a repeat by design)
+    if (magContinuous || sampleCount % modeConfig.magEvery === 0) {
         var mag = Puck.mag();
         mx = mag.x;
         my = mag.y;
         mz = mag.z;
-        temp = Puck.magTemp();
         telemetry.mx = mx;
         telemetry.my = my;
         telemetry.mz = mz;
+    }
+    // Temperature changes slowly: with the light sensor, not with every reading
+    if (sampleCount % modeConfig.lightEvery === 0) {
+        temp = Puck.magTemp();
         telemetry.temp = temp;
     }
 
@@ -898,7 +929,8 @@ function emitBinary() {
 
     // Build flags byte
     // [mode:2][ctx:3][grip:1][hasLight:1][hasBatt:1]
-    var modeCode = {'L':0,'N':1,'H':2,'B':3}[currentMode.charAt(0)] || 1;
+    // (up to v0.4.2 this ended in "|| 1", so LOW_POWER, code 0, was sent as NORMAL)
+    var modeCode = {'L':0,'N':1,'H':2,'B':3}[currentMode.charAt(0)];
     var ctxCode = {'u':0,'s':1,'h':2,'a':3,'t':4}[currentContext.charAt(0)] || 0;
     var gripCode = telemetry.grip === 1 ? 1 : 0;
     var flags = (modeCode << 6) | (ctxCode << 3) | (gripCode << 2) | (hasLight << 1) | hasBatt;
@@ -1075,6 +1107,7 @@ function getData(count, intervalMs) {
     else if (accelRate >= 52) accelRate = 52;
     else accelRate = 26;
     Puck.accelOn(accelRate);
+    startMag();
 
     // Show streaming indicator
     showStreamingIndicator(true);
@@ -1121,8 +1154,9 @@ function stopData() {
         clearInterval(interval);
         interval = null;
 
-        // Turn off accelerometer/gyroscope to save power
+        // Turn off accelerometer/gyroscope and magnetometer to save power
         Puck.accelOff();
+        stopMag();
 
         // Stop streaming indicator
         showStreamingIndicator(false);
